@@ -11,6 +11,7 @@
  * ask for a fresh one whatever the sign-in method (src/lib/auth/step-up).
  */
 import { RecoveryKeyCard } from "./RecoveryKeyCard";
+import { ChangePassword } from "./ChangePassword";
 import { useEffect, useState } from "react";
 import { getAuthClient } from "@/lib/auth/client";
 import { errorMessage, fetchJson } from "@/lib/client/errors";
@@ -172,6 +173,7 @@ export function SecuritySettings() {
           )}
         </div>
       )}
+      {status?.hasPassword && <ChangePassword />}
       <RecoveryKeyCard />
     </section>
   );

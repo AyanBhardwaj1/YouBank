@@ -18,6 +18,8 @@ import { authBaseUrl, authTrustedOrigins } from "@/lib/auth/origins";
 import { ACCOUNT_RULE, AUTH_RATE_RULES, secondsLeft } from "@/lib/auth/rate-limit";
 import { BOT_REFUSED, botCheck, honeypotTripped, turnstileOn, verifyTurnstile } from "@/lib/auth/bot";
 import { blockerMessage } from "@/lib/account/delete";
+import { WITHHELD, exportFileName, isSecretKey, redactValue } from "@/lib/account/export";
+import { passwordChangeFailure, passwordChangeProblem } from "@/lib/account/password";
 import nextConfig, { contentSecurityPolicy, permissionsPolicy } from "../next.config";
 import { clientFetch, retryAfterMs, retryPlan, signInHref, watchesSession } from "@/lib/client/net";
 import { safeNext } from "@/lib/safe-next";
@@ -359,6 +361,28 @@ async function testAuthAndHeaders() {
   }
   check("a room of 100 on one wifi can all sign in and sign up within the per-address limits", (AUTH_RATE_RULES["/sign-in/email"] as { max: number }).max >= 100 && (AUTH_RATE_RULES["/sign-up/email"] as { max: number }).max >= 100);
   check("password guessing is stopped per account: at most 10 tries in 15 minutes", ACCOUNT_RULE.max <= 10 && ACCOUNT_RULE.window >= 900);
+  check("changing a password while signed in is limited: at most 10 tries in 15 minutes", (AUTH_RATE_RULES["/change-password"] as { max: number; window: number }).max <= 10 && (AUTH_RATE_RULES["/change-password"] as { window: number }).window >= 900);
+  {
+    const ok = "an-old-password-1", nw = "a-new-password-22";
+    check("password change: the current password is needed", passwordChangeProblem("", nw, nw) === "Enter your current password.");
+    check("password change: at least 10 characters, at most 128", /at least 10/.test(passwordChangeProblem(ok, "short-9ch", "short-9ch") ?? "") && /at most 128/.test(passwordChangeProblem(ok, "x".repeat(129), "x".repeat(129)) ?? "") && passwordChangeProblem(ok, "x".repeat(10), "x".repeat(10)) === null);
+    check("password change: the two new ones must match, and differ from the current one", passwordChangeProblem(ok, nw, nw + "x") === "The two new passwords do not match." && /same as the current/.test(passwordChangeProblem(ok, ok, ok) ?? ""));
+    check("password change: a sound change has no problem", passwordChangeProblem(ok, nw, nw) === null);
+    check("password change: refusals are plain words, never the raw code", passwordChangeFailure({ code: "INVALID_PASSWORD" }) === "Your current password is not right." && /Google/.test(passwordChangeFailure({ code: "CREDENTIAL_ACCOUNT_NOT_FOUND" })) && /Too many/.test(passwordChangeFailure({ status: 429 })) && !/[A-Z]{3,}_/.test(passwordChangeFailure({ code: "SOMETHING_ELSE", message: "SOMETHING_ELSE" })));
+  }
+  {
+    const secrets = ["password", "access_token", "refreshToken", "id_token", "secret", "secret_enc", "keys_enc", "key_hash", "token_hash", "poll_hash", "token", "backupCodes", "api_key", "apiKey", "private_key", "keys", "iv", "salt", "otp_secret"];
+    const kept = ["input_tokens", "cachedTokens", "token_expires_at", "accessTokenExpiresAt", "tx_hash", "sha256", "dedupe_key", "name", "email", "ticker", "monkey", "notes", "key_meta", "token_count", "secret_kind", "signature", "provider"];
+    check("export: every secret column or key is withheld", secrets.every(isSecretKey), secrets.filter((k) => !isSecretKey(k)));
+    check("export: counts, expiry times, public hashes and ordinary fields are kept", kept.every((k) => !isSecretKey(k)), kept.filter(isSecretKey));
+    const row = { id: 7, user_id: "u1", access_token: "ya29.secret", refresh_token: "", input_tokens: 1200, created_at: new Date("2026-01-02T03:04:05Z"), settings: { push: { kind: "google", secret: "s3cr3t", id: "ch1" }, list: [{ token: "t", label: "x" }] }, blob: Buffer.from("abc"), two_factor: true };
+    const r = redactValue(row) as Record<string, unknown>;
+    check("export: a secret value is replaced, an empty one stays empty", r.access_token === WITHHELD && r.refresh_token === "");
+    check("export: secrets nested in JSON values, in objects and arrays, are withheld", JSON.stringify(r.settings) === JSON.stringify({ push: { kind: "google", secret: WITHHELD, id: "ch1" }, list: [{ token: WITHHELD, label: "x" }] }), r.settings);
+    check("export: numbers, booleans and dates are kept (dates as ISO), binary becomes a note", r.input_tokens === 1200 && r.two_factor === true && r.created_at === "2026-01-02T03:04:05.000Z" && r.blob === "[binary, 3 bytes]");
+    check("export: nothing secret survives anywhere in the file", !JSON.stringify(r).includes("ya29") && !JSON.stringify(r).includes("s3cr3t"));
+    check("export: the file is named for the day", exportFileName(new Date("2026-12-13T23:00:00Z")) === "youbank-data-2026-12-13.json");
+  }
   check("sign-in limits: session reads are not counted, password sign-in has a long window", AUTH_RATE_RULES["/get-session"] === false && (AUTH_RATE_RULES["/sign-in/email"] as { window: number }).window >= 60);
   check("a refused sign-in says when to try again", secondsLeft(60, 30_500) === 30 && secondsLeft(60, 59_999) === 1);
 
