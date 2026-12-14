@@ -34,6 +34,8 @@ export const AUTH_RATE_RULES: Record<string, Rule | false> = {
   // Guessing one account's password is stopped per account instead (accountLimit below).
   "/sign-in/email": { window: 300, max: 150 },
   "/sign-up/email": { window: 3600, max: 200 },
+  // Needs a session and the current password; a few typos, not a guessing run with a stolen session.
+  "/change-password": { window: 900, max: 10 },
 };
 
 /** Password sign-in tries per account (by email, whatever the address): enough for a few typos, not a guessing run. */
