@@ -1,0 +1,38 @@
+# Is youbank.dev up? Every ten minutes, from outside Vercel (scripts/uptime.mjs): it checks /api/health, the home
+# page and sign-in, twice a minute apart before calling the site down. Down opens one issue labelled "uptime"
+# (GitHub emails the owner), a new reason adds a comment, and the issue closes itself when the site answers again.
+# Free for a public repository; it uses only the workflow's own token. Manually: Actions → Uptime → Run workflow.
+# GitHub turns off scheduled workflows in a repository with no activity for 60 days: re-enable it there if so.
+
+name: Uptime
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: uptime
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/uptime.mjs
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check youbank.dev and keep the uptime issue in step
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          UPTIME_BASE: ${{ vars.UPTIME_BASE }}
+        run: node scripts/uptime.mjs --issue
