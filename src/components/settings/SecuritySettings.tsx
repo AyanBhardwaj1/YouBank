@@ -11,13 +11,13 @@
  * ask for a fresh one whatever the sign-in method (src/lib/auth/step-up).
  */
 import { RecoveryKeyCard } from "./RecoveryKeyCard";
-import { SignedInDevices } from "./SignedInDevices";
 import { useEffect, useState } from "react";
 import { getAuthClient } from "@/lib/auth/client";
 import { errorMessage, fetchJson } from "@/lib/client/errors";
 import { ensureStepUp, totpSecret } from "@/lib/client/step-up";
 import { signInError } from "@/components/marketing/SignInButton";
 import { Icon } from "@/components/ui/Icon";
+import { SignedInDevices } from "./SignedInDevices";
 
 type Status = { enabled: boolean; hasPassword: boolean };
 type AuthFailure = { code?: string; status?: number; message?: string; error?: string } | null | undefined;
