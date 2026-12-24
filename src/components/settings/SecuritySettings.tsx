@@ -17,6 +17,7 @@ import { errorMessage, fetchJson } from "@/lib/client/errors";
 import { ensureStepUp, totpSecret } from "@/lib/client/step-up";
 import { signInError } from "@/components/marketing/SignInButton";
 import { Icon } from "@/components/ui/Icon";
+import { SignedInDevices } from "./SignedInDevices";
 
 type Status = { enabled: boolean; hasPassword: boolean };
 type AuthFailure = { code?: string; status?: number; message?: string; error?: string } | null | undefined;
@@ -173,6 +174,7 @@ export function SecuritySettings() {
         </div>
       )}
       <RecoveryKeyCard />
+      <SignedInDevices />
     </section>
   );
 }
