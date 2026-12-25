@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { updateExtra } from "@/lib/prefs/extra";
+import { publicExtra, publicProfile } from "@/lib/prefs/public";
 import { eq } from "drizzle-orm";
 import { requireDb, schema } from "@/db";
 import { guarded } from "@/lib/auth/user";
@@ -12,7 +13,7 @@ export const dynamic = "force-dynamic";
 export async function GET() {
   return guarded(async (user) => {
     const [row] = await requireDb().select().from(schema.profiles).where(eq(schema.profiles.userId, user.id));
-    return NextResponse.json(row ?? null);
+    return NextResponse.json(publicProfile(row));
   });
 }
 
@@ -38,8 +39,8 @@ export async function POST(req: Request) {
         const desk = { ...r.desk, source: "auto" as const, notes: normalizeDesk(extra.desk, values.role).notes };
         return { ...extra, desk, nav: { ...normalizeNavPrefs(extra.nav, values.role, desk.hidden), pinned: r.pinned } };
       }).catch(() => null);
-      if (next) return NextResponse.json({ ...row, extra: next });
+      if (next) return NextResponse.json({ ...row, extra: publicExtra(next) });
     }
-    return NextResponse.json(row);
+    return NextResponse.json(publicProfile(row));
   });
 }

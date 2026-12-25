@@ -8,6 +8,7 @@ import { normalizeNavPrefs } from "@/lib/nav";
 import type { RoleId } from "@/lib/roles";
 import { normalizeDesk, normalizeLook, normalizePresets } from "@/lib/desk/desk";
 import { updateExtra } from "@/lib/prefs/extra";
+import { publicExtra } from "@/lib/prefs/public";
 import { normalizeStarred, normalizeWatchlist } from "@/lib/desk/watchlist";
 
 export const dynamic = "force-dynamic";
@@ -17,11 +18,12 @@ export const dynamic = "force-dynamic";
  * desk: { layout, widgets, hidden, notes } (src/lib/desk/desk.ts), look: { scale, radius, font, accent, background, motion, contrast },
  * looks: [{ name, theme, look }] (saved looks, sent whole), watchlist: [tickers] (sent whole; null for the role's), starredTools: [tool ids] (sent whole) }.
  * desk and look are merged into what is stored, so one setting (or the notes) can be sent alone.
+ * Responses carry publicExtra (src/lib/prefs/public.ts): never the Slack webhook or the MCP key hashes.
  */
 export async function GET() {
   return guarded(async (user) => {
     const [row] = await requireDb().select({ extra: schema.profiles.extra }).from(schema.profiles).where(eq(schema.profiles.userId, user.id));
-    return NextResponse.json(row?.extra ?? {});
+    return NextResponse.json(publicExtra(row?.extra));
   });
 }
 
@@ -54,10 +56,10 @@ export async function POST(req: Request) {
     };
     // Locked while merging, so saves sent together (a style and a look in one click) all land.
     const saved = await updateExtra(user.id, (extra, row) => apply(extra, row.role as RoleId));
-    if (saved) return NextResponse.json(saved);
+    if (saved) return NextResponse.json(publicExtra(saved));
     // Preferences before onboarding completes: create a stub profile row.
     const extra = apply({}, "banker");
     await requireDb().insert(schema.profiles).values({ userId: user.id, email: user.email, name: user.name, role: "banker", extra }).onConflictDoUpdate({ target: schema.profiles.userId, set: { extra } });
-    return NextResponse.json(extra);
+    return NextResponse.json(publicExtra(extra));
   });
 }

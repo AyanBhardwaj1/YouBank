@@ -289,6 +289,7 @@ is P2.
 | D6, G2 region and env | `a292d01` | Functions run in `cle1` next to the database. The environment is checked at startup. Uncaught server errors are logged. |
 | A13 sessions (found by the load test) | `e1474c0`, `26060d7` | The session cookie is trusted for 15 minutes (`NEON_AUTH_SESSION_DATA_TTL`). API routes pass through the proxy, which re-mints it once and hands it back; they still answer 401 themselves. |
 | D11 query timeout (found by the load test) | `96ad81d` | Every database query gives up after 30 seconds. |
+| A7, A8, A9, A12 access | this branch | An invitation is claimed and the member added in one transaction, only while it is unused and unexpired, and only by an account whose email matches. A removed member's unused invitations are deleted. A push address registered to someone else moves only when the request carries the same browser keys. `/api/ai/status` needs sign-in. Prefs and profile responses leave out the Slack webhook and the MCP key hashes (`src/lib/prefs/public.ts`). Tests: `scripts/test-access.ts`. |
 
 Production also got `ADMIN_EMAILS` (the founder), so the personal AI cap does not apply to the
 owner.
@@ -305,9 +306,8 @@ owner.
 ### Left, P2 (after launch)
 
 D7 limits and pagination on per-user lists; D8 batched Studio writes; D9/G3 a migration journal;
-V6 lazy imports; A4 wording; A7 removed members' invites; A8 atomic invite redemption; A9 push
-endpoint ownership; A11 private-address block for mail servers; A12 guard `/api/ai/status` and
-filter `profiles.extra`; C11 zod schemas on the remaining bodies; E3 layout fallback and panel error
+V6 lazy imports; A4 wording; A7 the sessions and documents a removed member created, and open streams
+(their invites are now revoked); A11 private-address block for mail servers; C11 zod schemas on the remaining bodies; E3 layout fallback and panel error
 boundaries; E5 is fixed in the agent route; K3–K7 bundles, re-renders, waterfalls, edge caching and
 images; K9 the Newsroom's layout shift; G4 remove `stripe`; G5 `server-only` guards.
 

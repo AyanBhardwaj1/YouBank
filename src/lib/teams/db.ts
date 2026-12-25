@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { and, asc, count, desc, eq, inArray, isNull } from "drizzle-orm";
+import { and, asc, count, desc, eq, gt, inArray, isNull, or } from "drizzle-orm";
 import { requireDb, schema } from "@/db";
 import type { CurrentUser } from "@/lib/auth/user";
 import { forgetAiCaps } from "@/lib/ai/limits";
@@ -128,20 +128,35 @@ export async function revokeInvite(teamId: number, inviteId: number): Promise<vo
     .where(and(eq(schema.teamInvites.id, inviteId), eq(schema.teamInvites.teamId, teamId)));
 }
 
-/** Redeem an invite token. Matching is by token; the email on it only has to agree case-insensitively. */
+/**
+ * Redeem an invite token. Matching is by token; the email on it has to agree case-insensitively, and an
+ * account without an email cannot redeem one. Claiming the invite and adding the member are one step:
+ * the invite is marked used only where it is still unused and unexpired, so two accepts sent together
+ * (or one replayed) cannot both succeed, and a failed insert leaves the invite unused.
+ */
 export async function acceptInvite(token: string, user: CurrentUser): Promise<TeamSummary> {
   const db = requireDb();
   const [invite] = await db.select().from(schema.teamInvites).where(eq(schema.teamInvites.token, token));
   if (!invite) throw new Forbidden("That invitation link is not valid");
   if (invite.acceptedAt) throw new Forbidden("That invitation has already been used");
   if (invite.expiresAt.getTime() < Date.now()) throw new Forbidden("That invitation has expired");
-  if (user.email && invite.email.toLowerCase() !== user.email.toLowerCase()) {
+  if (!user.email) throw new Forbidden(`That invitation was sent to ${invite.email}. Sign in with that email address to accept it.`);
+  if (invite.email.toLowerCase() !== user.email.toLowerCase()) {
     throw new Forbidden(`That invitation was sent to ${invite.email}. Sign in as that address to accept it.`);
   }
-  const role: TeamRole = isTeamRole(invite.role) ? invite.role : "member";
-  await db.insert(schema.teamMembers).values({ teamId: invite.teamId, userId: user.id, email: user.email, name: user.name, role })
-    .onConflictDoNothing({ target: [schema.teamMembers.teamId, schema.teamMembers.userId] });
-  await db.update(schema.teamInvites).set({ acceptedAt: new Date() }).where(eq(schema.teamInvites.id, invite.id));
+  const offered: TeamRole = isTeamRole(invite.role) ? invite.role : "member";
+  const role = await db.transaction(async (tx) => {
+    const claimed = await tx.update(schema.teamInvites).set({ acceptedAt: new Date() })
+      .where(and(eq(schema.teamInvites.id, invite.id), eq(schema.teamInvites.token, token), isNull(schema.teamInvites.acceptedAt), gt(schema.teamInvites.expiresAt, new Date())))
+      .returning({ id: schema.teamInvites.id });
+    if (!claimed.length) throw new Forbidden("That invitation has already been used");
+    await tx.insert(schema.teamMembers).values({ teamId: invite.teamId, userId: user.id, email: user.email, name: user.name, role: offered })
+      .onConflictDoNothing({ target: [schema.teamMembers.teamId, schema.teamMembers.userId] });
+    // Someone already on the team keeps the role they have.
+    const [m] = await tx.select({ role: schema.teamMembers.role }).from(schema.teamMembers)
+      .where(and(eq(schema.teamMembers.teamId, invite.teamId), eq(schema.teamMembers.userId, user.id)));
+    return isTeamRole(m?.role) ? m.role : offered;
+  });
   const [team] = await db.select().from(schema.teams).where(eq(schema.teams.id, invite.teamId));
   const [{ n }] = await db.select({ n: count() }).from(schema.teamMembers).where(eq(schema.teamMembers.teamId, invite.teamId));
   return { id: team.id, name: team.name, slug: team.slug, role, memberCount: Number(n), createdAt: team.createdAt.toISOString() };
@@ -177,7 +192,17 @@ export async function removeMember(teamId: number, actor: TeamMember, targetUser
   await db.delete(schema.teamMembers).where(and(eq(schema.teamMembers.teamId, teamId), eq(schema.teamMembers.userId, targetUserId)));
   // A plan seat given through this team goes with the membership (entitlements also checks membership).
   await releaseTeamSeat(teamId, targetUserId).catch(() => undefined);
+  // Invitations they sent and nobody has used yet go too: a link from someone no longer on the team
+  // should not still let people in. (invitedBy holds the sender's email, or their name or id without one.)
+  await db.delete(schema.teamInvites).where(and(eq(schema.teamInvites.teamId, teamId), isNull(schema.teamInvites.acceptedAt), inviteSentBy(target)))
+    .catch(() => undefined);
   forgetAiCaps(targetUserId);
+}
+
+/** Matches the invitations a member sent, by what inviteMember's caller stored as invitedBy. */
+function inviteSentBy(m: { userId: string; email: string; name: string }) {
+  const who = [m.email, m.userId, ...(m.email ? [] : [m.name])].filter(Boolean);
+  return or(...who.map((w) => eq(schema.teamInvites.invitedBy, w)));
 }
 
 /**
