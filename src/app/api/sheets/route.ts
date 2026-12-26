@@ -4,6 +4,8 @@ import { guarded } from "@/lib/auth/user";
 import { requireDb, schema } from "@/db";
 import type { MemberJson } from "@/db/schema";
 import { errorResponse } from "@/lib/errors";
+import { z } from "zod";
+import { readBody, withinBytes } from "@/lib/api/body";
 
 export const dynamic = "force-dynamic";
 
@@ -15,15 +17,30 @@ export async function GET() {
   });
 }
 
+/** A saved comps sheet. Its snapshot (the figures as they were) is the large part, and is capped. */
+const SHEET_SNAPSHOT_MAX = 1_048_576;
+const Sheet = z.object({
+  id: z.number().int().positive().nullable().optional(),
+  name: z.string().trim().min(1, "Give the sheet a name.").max(120),
+  targetTicker: z.string().trim().min(1, "Give the sheet a target ticker.").max(12).transform((t) => t.toUpperCase()),
+  members: z.array(z.object({
+    ticker: z.string().trim().min(1).max(12).transform((t) => t.toUpperCase()),
+    tier: z.enum(["core", "adjacent"]).catch("core"),
+    rationale: z.string().catch("").transform((r) => r.slice(0, 2_000)),
+  })).max(100),
+  excluded: z.array(z.string().max(12)).max(200).nullable().optional(),
+  columnSet: z.string().max(40).nullable().optional(),
+  sort: z.object({ key: z.string().max(80), dir: z.union([z.literal(1), z.literal(-1)]) }).nullable().optional(),
+  snapshot: z.unknown().superRefine(withinBytes(SHEET_SNAPSHOT_MAX, "The sheet's figures")).optional(),
+});
+
 export async function POST(req: Request) {
   return guarded(async (user) => {
-  const body = (await req.json().catch(() => null)) as { id?: number; name?: string; targetTicker?: string; members?: MemberJson[]; excluded?: string[]; columnSet?: string; sort?: { key: string; dir: 1 | -1 } | null; snapshot?: unknown } | null;
-  const name = body?.name?.trim(); const target = body?.targetTicker?.toUpperCase().trim();
-  if (!name || !target || !Array.isArray(body?.members)) return NextResponse.json({ error: "Give the sheet a name, a target ticker and at least one comparable company." }, { status: 400 });
-  const values = { name, targetTicker: target, members: body!.members!, excluded: body?.excluded ?? [], columnSet: body?.columnSet ?? "all", sort: body?.sort ?? null, snapshot: body?.snapshot ?? null, updatedAt: new Date() };
+  const body = await readBody(req, Sheet, { maxBytes: SHEET_SNAPSHOT_MAX + 262_144, labels: { members: "Comparable companies", targetTicker: "Target ticker", excluded: "Excluded companies", ticker: "Ticker" } });
+  const values = { name: body.name, targetTicker: body.targetTicker, members: body.members as MemberJson[], excluded: body.excluded ?? [], columnSet: body.columnSet ?? "all", sort: body.sort ?? null, snapshot: body.snapshot ?? null, updatedAt: new Date() };
   try {
     const db = requireDb();
-    if (body?.id) {
+    if (body.id) {
       const [row] = await db.update(schema.compsSheets).set(values).where(and(eq(schema.compsSheets.id, body.id), eq(schema.compsSheets.userId, user.id))).returning();
       if (!row) return NextResponse.json({ error: "We could not find that. It may have been moved or deleted." }, { status: 404 });
       return NextResponse.json(row);

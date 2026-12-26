@@ -287,6 +287,8 @@ is P2.
 | V2, V3 background | `7e56297` | Autopilot (6) and the nightly agent (4) run in bounded pools. |
 | G6, A6 headers | `7a76665` | HSTS, nosniff, referrer and permissions policies, and no `X-Powered-By`. Framing is denied except for the add-in's two pages. |
 | D6, G2 region and env | `a292d01` | Functions run in `cle1` next to the database. The environment is checked at startup. Uncaught server errors are logged. |
+| C11 request bodies | this branch | `src/lib/api/body.ts` reads a body with a byte limit and checks it with a zod schema, naming the field in a plain sentence (400, or 413 when too large). Shared sessions: 1 MB of state to start, 400 KB per change, and the merged state is checked inside the update so many patches cannot grow one without bound. Comps sheets: 100 members, 200 exclusions, a 1 MB snapshot. Profile fields are trimmed before they reach AI prompts, and a role must be one of ROLES' own keys. Multiselect tool inputs: 50 items. Already in place: peer-group caps, tool-run strings, the news test limit (6 an hour). Tests: `scripts/test-bodies.ts`. |
+| A11 mail servers | found fixed | `mailEndpoint` (`src/lib/crm/imap.ts`) allows mail ports only, connects to the public address it checked (private, loopback and link-local refused), and keeps the name for TLS. |
 | A13 sessions (found by the load test) | `e1474c0`, `26060d7` | The session cookie is trusted for 15 minutes (`NEON_AUTH_SESSION_DATA_TTL`). API routes pass through the proxy, which re-mints it once and hands it back; they still answer 401 themselves. |
 | D11 query timeout (found by the load test) | `96ad81d` | Every database query gives up after 30 seconds. |
 

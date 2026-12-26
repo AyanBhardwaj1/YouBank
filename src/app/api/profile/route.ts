@@ -3,6 +3,8 @@ import { updateExtra } from "@/lib/prefs/extra";
 import { eq } from "drizzle-orm";
 import { requireDb, schema } from "@/db";
 import { guarded } from "@/lib/auth/user";
+import { z } from "zod";
+import { readBody } from "@/lib/api/body";
 import { ROLES, type RoleId } from "@/lib/roles";
 import { normalizeDesk, recommendDesk } from "@/lib/desk/desk";
 import { normalizeNavPrefs } from "@/lib/nav";
@@ -16,14 +18,22 @@ export async function GET() {
   });
 }
 
+/** Text cut to `n` characters; anything that is not text becomes "". These fields go into the person's AI prompts. */
+const text = (n: number, upper = false) => z.unknown().optional().transform((v) => { const t = typeof v === "string" ? v.slice(0, n) : ""; return upper ? t.toUpperCase() : t; });
+const ProfileBody = z.object({
+  role: z.unknown().optional().transform((v) => (typeof v === "string" && Object.hasOwn(ROLES, v) ? (v as RoleId) : null)),
+  specialty: text(120), seniority: text(80), firmType: text(80), firmName: text(120), firmTicker: text(8, true),
+  sectors: z.unknown().optional().transform((v) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string").slice(0, 8).map((x) => x.slice(0, 80)) : [])),
+  goals: text(2000),
+});
+
 export async function POST(req: Request) {
   return guarded(async (user) => {
-    const body = (await req.json().catch(() => null)) as Partial<{ role: RoleId; specialty: string; seniority: string; firmType: string; firmName: string; firmTicker: string; sectors: string[]; goals: string }> | null;
-    if (!body?.role || !(body.role in ROLES)) return NextResponse.json({ error: "Choose a role." }, { status: 400 });
+    const body = await readBody(req, ProfileBody, { maxBytes: 32_768 });
+    if (!body.role) return NextResponse.json({ error: "Choose a role." }, { status: 400 });
     const values = {
-      email: user.email, name: user.name, role: body.role, specialty: body.specialty ?? "", seniority: body.seniority ?? "", firmType: body.firmType ?? "",
-      firmName: (body.firmName ?? "").slice(0, 120), firmTicker: (body.firmTicker ?? "").toUpperCase().slice(0, 8), sectors: Array.isArray(body.sectors) ? body.sectors.slice(0, 8) : [],
-      goals: (body.goals ?? "").slice(0, 2000), completedAt: new Date(), updatedAt: new Date(),
+      email: user.email, name: user.name, role: body.role, specialty: body.specialty, seniority: body.seniority, firmType: body.firmType,
+      firmName: body.firmName, firmTicker: body.firmTicker, sectors: body.sectors, goals: body.goals, completedAt: new Date(), updatedAt: new Date(),
     };
     const db = requireDb();
     // Whether the survey was finished before this save: only the first finish sets the desk up.

@@ -30,7 +30,7 @@ function cleanInputs(fields: { key: string; type: string; required?: boolean; la
     if (v === undefined || v === null || v === "") v = f.default;
     if (f.type === "ticker" && typeof v === "string") v = v.trim().toUpperCase().slice(0, 8);
     if (f.type === "tickers") v = (Array.isArray(v) ? v : String(v ?? "").split(/[\s,;]+/)).map((s) => String(s).trim().toUpperCase()).filter(Boolean).slice(0, 25);
-    if (f.type === "multiselect") v = (Array.isArray(v) ? v : String(v ?? "").split(",")).map(String).filter(Boolean);
+    if (f.type === "multiselect") v = (Array.isArray(v) ? v : String(v ?? "").split(",")).map((s) => String(s).slice(0, 200)).filter(Boolean).slice(0, 50);
     if (f.type === "number" && typeof v === "string") { const n = Number(v.replace(/[,$%x\s]/g, "")); v = Number.isFinite(n) ? n : undefined; }
     if (f.type === "toggle") v = v === true || v === "true";
     if (f.type === "csv" && typeof v === "string" && v.length > MAX_CSV) return { ok: false, error: `${f.label} is too large (max ${MAX_CSV / 1000} KB)` };
