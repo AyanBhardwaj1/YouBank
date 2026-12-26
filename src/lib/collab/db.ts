@@ -4,6 +4,7 @@ import type { CurrentUser } from "@/lib/auth/user";
 import { touch } from "@/lib/realtime/feed";
 import { Forbidden, membership, myTeamIds } from "@/lib/teams/db";
 import { can } from "@/lib/teams/roles";
+import { BodyError } from "@/lib/api/body";
 
 export type SessionRow = typeof schema.collabSessions.$inferSelect;
 export type EventRow = typeof schema.collabEvents.$inferSelect;
@@ -48,6 +49,12 @@ async function checkAccess(user: CurrentUser, s: { ownerId: string; teamId: numb
 export const sessionFeed = (sessionId: number) => `collab:${sessionId}`;
 
 /* ---------------- Sessions ---------------- */
+
+/** The most a session's shared state may hold when it starts, and in one change (a tool's pasted CSV is up to 300 KB). */
+export const COLLAB_STATE_MAX = 1_048_576;
+export const COLLAB_PATCH_MAX = 409_600;
+/** The merged state, as Postgres prints jsonb (a space after each colon and comma). */
+const COLLAB_MERGED_MAX = Math.round(COLLAB_STATE_MAX * 1.5);
 
 export async function createSession(user: CurrentUser, fields: {
   kind?: string; refId?: string; title?: string; teamId?: number | null; state?: Record<string, unknown>;
@@ -114,10 +121,15 @@ export async function applyPatch(sessionId: number, user: CurrentUser, patch: Re
   const db = requireDb();
   const entries = Object.entries(patch).slice(0, 50);
   if (entries.length === 0) throw new Error("A patch needs at least one field");
-  // Merge server-side so a slow client cannot overwrite fields it never touched.
-  await db.update(schema.collabSessions)
-    .set({ state: sql`${schema.collabSessions.state} || ${JSON.stringify(Object.fromEntries(entries))}::jsonb`, updatedAt: new Date() })
-    .where(eq(schema.collabSessions.id, sessionId));
+  const merged = JSON.stringify(Object.fromEntries(entries));
+  // Merge server-side so a slow client cannot overwrite fields it never touched, and only while the
+  // result stays within the session's size (measured as Postgres prints it, which adds spaces): many
+  // small patches cannot grow one session without bound.
+  const done = await db.update(schema.collabSessions)
+    .set({ state: sql`${schema.collabSessions.state} || ${merged}::jsonb`, updatedAt: new Date() })
+    .where(and(eq(schema.collabSessions.id, sessionId), sql`octet_length((${schema.collabSessions.state} || ${merged}::jsonb)::text) <= ${COLLAB_MERGED_MAX}`))
+    .returning({ id: schema.collabSessions.id });
+  if (!done.length) throw new BodyError("This shared session is full. Clear a large field (a pasted table or file) and try again.", 413);
   return appendEvent(sessionId, user, "patch", { patch: Object.fromEntries(entries) });
 }
 
